@@ -199,3 +199,34 @@ def load_artifacts(path: str = ".") -> Tuple[BaseEstimator, StandardScaler, List
     feature_names = joblib.load(os.path.join(path, "feature_names.joblib"))
     print(f"✅ Model, scaler, and feature names loaded from {path}")
     return model, scaler, feature_names
+
+
+def load_or_train_artifacts(
+    path: str = ".",
+) -> Tuple[BaseEstimator, StandardScaler, List[str]]:
+    """Load artifacts from disk or train a new model if missing.
+
+    Args:
+        path: Directory to load artifacts from.
+
+    Returns:
+        tuple: Trained model, scaler, and feature names.
+    """
+    try:
+        return load_artifacts(path)
+    except (FileNotFoundError, OSError, EOFError) as exc:
+        logging.warning(
+            "Artifacts not found at %s. Training a fresh model. Details: %s",
+            path,
+            exc,
+        )
+
+    _, _, X_train_scaled, _, y_train, _, scaler, feature_names = load_and_prepare_data()
+    model = train_model(X_train_scaled, y_train)
+
+    try:
+        save_artifacts(model, scaler, feature_names, path=path)
+    except OSError as exc:
+        logging.warning("Could not save artifacts to %s: %s", path, exc)
+
+    return model, scaler, feature_names
