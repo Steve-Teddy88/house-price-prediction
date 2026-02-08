@@ -8,6 +8,7 @@ Version: 2.0.0
 """
 
 import logging
+import os
 from typing import Dict, List, Optional
 
 from fastapi import FastAPI, HTTPException, Request
@@ -15,7 +16,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field, validator
 from starlette.responses import JSONResponse
 
-from ml_core import load_artifacts, predict_price
+from ml_core import load_or_train_artifacts, predict_price
 
 # Configure logging
 logging.basicConfig(level=logging.INFO)
@@ -37,14 +38,16 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+MODEL_DIR = os.getenv("MODEL_DIR", "/tmp/house-price-model")
+
 # Model initialization on cold start
 try:
     logger.info("Initializing ML model...")
-    model, scaler, feature_names = load_artifacts()
+    model, scaler, feature_names = load_or_train_artifacts(MODEL_DIR)
     logger.info("ML model initialized successfully")
 except Exception as e:
     logger.error(f"Failed to initialize ML model: {str(e)}")
-    raise
+    model, scaler, feature_names = None, None, None
 
 
 class PredictionInput(BaseModel):
