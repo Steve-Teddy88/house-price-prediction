@@ -8,6 +8,7 @@ Version: 2.0.0
 """
 
 import logging
+from pathlib import Path
 from typing import Dict, List, Optional
 
 from fastapi import FastAPI, HTTPException, Request
@@ -15,7 +16,12 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field, validator
 from starlette.responses import JSONResponse
 
-from ml_core import load_artifacts, predict_price
+from ml_core import (
+    load_and_prepare_data,
+    load_artifacts,
+    predict_price,
+    train_model,
+)
 
 # Configure logging
 logging.basicConfig(level=logging.INFO)
@@ -37,14 +43,41 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# Model initialization on cold start
-try:
-    logger.info("Initializing ML model...")
-    model, scaler, feature_names = load_artifacts()
-    logger.info("ML model initialized successfully")
-except Exception as e:
-    logger.error(f"Failed to initialize ML model: {str(e)}")
-    raise
+model = None
+scaler = None
+feature_names = None
+
+
+def initialize_model() -> None:
+    """Initialize ML artifacts from disk or train a fallback model."""
+    global model, scaler, feature_names
+    if model and scaler:
+        return
+
+    repo_root = Path(__file__).resolve().parents[1]
+    try:
+        logger.info("Loading ML artifacts from %s", repo_root)
+        model, scaler, feature_names = load_artifacts(path=str(repo_root))
+        logger.info("ML artifacts loaded successfully")
+        return
+    except FileNotFoundError:
+        logger.warning("Model artifacts not found. Training fallback model.")
+    except Exception as exc:
+        logger.error("Failed to load model artifacts: %s", exc)
+
+    try:
+        _, _, X_train_scaled, _, y_train, _, trained_scaler, names = (
+            load_and_prepare_data()
+        )
+        model = train_model(X_train_scaled, y_train)
+        scaler = trained_scaler
+        feature_names = list(names)
+        logger.info("Fallback model trained successfully")
+    except Exception as exc:
+        logger.error("Failed to train fallback model: %s", exc)
+        model = None
+        scaler = None
+        feature_names = None
 
 
 class PredictionInput(BaseModel):
@@ -82,6 +115,8 @@ async def global_exception_handler(request: Request, exc: Exception):
 async def predict(input_data: PredictionInput) -> PredictionResponse:
     """Predict house price from input features."""
     try:
+        if not (model and scaler):
+            initialize_model()
         if not (model and scaler):
             raise HTTPException(
                 status_code=503, detail="Model is not available."
